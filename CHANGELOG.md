@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `ezil setup claude [--json] [--result-file <absolute path>] [--model <id>]`. On an EZiL OS computer it runs the published EZiL Claude Code setup helper (release r3, byte-pinned) with Node, proves one managed reply through the computer's signed-in relay, and reports one stable `ezil.setup.claude.v1` result. `--result-file` writes the same result to a new private file, so an assistant can read it after its terminal moved the command to the background.
+- Add `skills/ezil-provider-setup/SKILL.md`, the Code assistant skill that runs it and reads the result file.
+
 ## 0.3.0-standalone.20261120.2
 
 - Renew repository-scoped Git access on the current Code branch while preserving local changes and commits.

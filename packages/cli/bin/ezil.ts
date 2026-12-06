@@ -34,6 +34,7 @@ import { standaloneClone } from "../src/modules/git/standalone-clone";
 import { standaloneCredential } from "../src/modules/git/standalone-access";
 import { withCloneSignals } from "../src/modules/git/clone-cancellation";
 import { gitCredential, gitSetup } from "../src/modules/git/credential";
+import { setupCommand } from "../src/modules/setup/claude";
 
 /** Read the whole of stdin. Returns `{}` when there is nothing on it. */
 async function readStdin(): Promise<HookInput> {
@@ -102,6 +103,12 @@ const USAGE = `ezil -- the EZiL command line (modules: git, sessions)
 
   ezil clone <canonicalURL> --directory <absolute> --json --grant-fd=3
       Open a repository using an inherited standalone EZiL Git grant.
+
+  ezil setup claude [--json] [--result-file <absolute path>] [--model <id>]
+      On an EZiL OS computer: start stock Claude Code on EZiL AI through this
+      computer's signed-in relay and prove it with one verified reply. No
+      Anthropic sign-in or key. --json prints one result object; --result-file
+      also writes it to a new file, which is never overwritten.
 
   ezil --version
       The installed version.
@@ -258,6 +265,7 @@ async function main(): Promise<number> {
 			return 1;
 		}
 	}
+	if (command === "setup") return setupCommand(argv.slice(1), process.env, line => process.stdout.write(`${line}\n`));
 	if (command === "auth" || command === "whoami") {
 		const io = realIo();
 		const sub = command === "whoami" ? "status" : argv[1];
