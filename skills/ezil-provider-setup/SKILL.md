@@ -7,13 +7,13 @@ description: Set up Claude Code with EZiL. Use whenever the member asks to set u
 
 When the member asks to set up Claude Code with EZiL, do the setup yourself right away. Do not ask them to open a terminal, paste a command or name this skill.
 
-1. Choose a new result file: `/tmp/ezil-setup-claude-` followed by 12 random lowercase letters or digits, then `.json`. Use a name you have not used before.
+1. With your terminal tool, run `mktemp -d` and keep the folder it prints (for example `/tmp/tmp.Ab12Cd34Ef`). It is a new private folder for this run only. Its result file is that folder followed by `/result.json`.
 2. With your terminal tool, in the foreground, run:
 
-   `ezil setup claude --json --result-file /tmp/ezil-setup-claude-<your 12 characters>.json`
+   `ezil setup claude --json --result-file <folder>/result.json`
 
    If `ezil` is not found, run the same command with `/run/ezil/bin/ezil` in place of `ezil`. If neither exists, stop and report that the EZiL CLI is not on this computer; do not install anything. The command needs no input and sends one tiny prompt that uses a small amount of the member’s EZiL AI credit. It can take up to about two and a half minutes.
-3. Read the result file with your file-reading tool. If it does not exist yet, for example because your terminal tool returned early or moved the command to the background, wait about ten seconds and read it again, for up to three minutes. Terminal output, a running command or a missing file is not a result.
+3. Read `<folder>/result.json` with your file-reading tool. If it does not exist yet, for example because your terminal tool returned early or moved the command to the background, wait about ten seconds and read it again, for up to three minutes. Terminal output, a running command or a missing file is not a result. If the command has already exited without creating the file (for example an older EZiL CLI that prints its usage and has no `setup claude`), stop waiting and quote what it printed as the blocker.
 4. Report from the file’s JSON:
    - `"ok": true` and `"status": "verified"`: quote its `message`. An EZiL-managed Claude Code reply was verified on this computer. That is the whole setup; do not add terminal steps for the member.
    - Anything else: quote its `message` as the blocker, and say that no managed reply was verified. Do not try another way around it.

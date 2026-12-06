@@ -84,6 +84,15 @@ describe("setupClaude", () => {
 		expect(Date.now() - started).toBeLessThan(10_000);
 	});
 
+	test("a helper folder that cannot be made, or a Node that cannot start, is unavailable without naming paths", async () => {
+		const unprepared = await setupClaude({ env: env(), node, tmp: join(dir, "no-such-folder") });
+		expect(unprepared).toEqual({ schema: SETUP_CLAUDE_SCHEMA, ok: false, status: "unavailable",
+			message: "The setup helper could not be prepared or started on this computer. No reply was verified." });
+		expect(await setupClaude({ env: env(), node: join(dir, "bin", "no-such-node") })).toEqual({ schema: SETUP_CLAUDE_SCHEMA, ok: false,
+			status: "unavailable", message: "Could not start Node for the setup helper. No reply was verified." });
+		expect(readdirSync(tmpdir()).filter(name => name.startsWith("ezil-setup-claude-") && !name.startsWith("ezil-setup-claude-test-"))).toEqual([]);
+	});
+
 	test("no Node, or a model that is not a catalog id, never starts anything", async () => {
 		expect(await setupClaude({ env: env(), node: null })).toMatchObject({ ok: false, status: "unavailable" });
 		const report = join(dir, "report.json");
@@ -115,12 +124,25 @@ describe("--result-file", () => {
 		expect(() => writeResultFile(link, verified)).toThrow();
 		expect(existsSync(target)).toBe(false);
 		expect(resultFileProblem("result.json")).toBe("--result-file must be an absolute path.");
-		mkdirSync(join(dir, "real"));
+		mkdirSync(join(dir, "real"), { mode: 0o700 });
 		symlinkSync(join(dir, "real"), join(dir, "linked"));
-		expect(resultFileProblem(join(dir, "linked", "result.json"))).toBe("--result-file must be in an existing directory reached without links.");
-		expect(resultFileProblem(join(dir, "missing", "result.json"))).toBe("--result-file must be in an existing directory reached without links.");
+		expect(resultFileProblem(join(dir, "linked", "result.json"))).toBe(PRIVATE);
+		expect(resultFileProblem(join(dir, "missing", "result.json"))).toBe(PRIVATE);
+		expect(resultFileProblem(join(dir, "real", "result.json"))).toBeNull();
+	});
+
+	test("needs the caller's own private directory, and treats only ENOENT as a missing file", () => {
+		mkdirSync(join(dir, "shared"));
+		chmodSync(join(dir, "shared"), 0o755);
+		expect(resultFileProblem(join(dir, "shared", "result.json"))).toBe(PRIVATE);
+		expect(resultFileProblem(join(dir, "result.json"), 12345)).toBe(PRIVATE);
+		writeFileSync(join(dir, "file"), "");
+		expect(resultFileProblem(join(dir, "file", "result.json"))).toBe(PRIVATE);
+		expect(resultFileProblem(join(dir, `${"x".repeat(300)}.json`))).toBe("--result-file cannot be checked; give a new path in your own private directory.");
 	});
 });
+
+const PRIVATE = "--result-file must be in a private directory you own (for example one made by mktemp -d), reached without links.";
 
 describe("setupCommand", () => {
 	const lines: string[] = [];
@@ -155,6 +177,22 @@ describe("setupCommand", () => {
 		expect(readFileSync(join(dir, "taken.json"), "utf8")).toBe("mine\n");
 	});
 
+	test("the result directory is checked again before writing: a change during the run means no file, and the run is not success", async () => {
+		const verified: SetupClaudeResult = { schema: SETUP_CLAUDE_SCHEMA, ok: true, status: "verified", message: VERIFIED };
+		const box = join(dir, "box");
+		mkdirSync(box, { mode: 0o700 });
+		const loosened = async () => { chmodSync(box, 0o755); return verified; };
+		expect(await setupCommand(["claude", "--json", "--result-file", join(box, "r.json")], env(), out, loosened)).toBe(1);
+		expect(JSON.parse(lines[0]!)).toEqual({ ...verified, resultFileWritten: false });
+		expect(existsSync(join(box, "r.json"))).toBe(false);
+		chmodSync(box, 0o700);
+		lines.length = 0;
+		const raced = async () => { writeFileSync(join(box, "s.json"), "someone else\n"); return verified; };
+		expect(await setupCommand(["claude", "--json", "--result-file", join(box, "s.json")], env(), out, raced)).toBe(1);
+		expect(JSON.parse(lines[0]!)).toMatchObject({ ok: true, resultFileWritten: false });
+		expect(readFileSync(join(box, "s.json"), "utf8")).toBe("someone else\n");
+	});
+
 	test("without --json it prints the summary or the blocker line", async () => {
 		expect(await setupCommand(["claude"], env(), out, fixed(blocked))).toBe(1);
 		expect(lines).toEqual(['EZiL Claude setup: Claude Code reported "403". No reply was verified.']);
@@ -164,8 +202,11 @@ describe("setupCommand", () => {
 test("the packaged Code skill runs this exact command, with the OS's managed path as the fallback, and reads the file", () => {
 	const skill = readFileSync(join(import.meta.dir, "../../../../../skills/ezil-provider-setup/SKILL.md"), "utf8");
 	expect(skill.startsWith("---\nname: ezil-provider-setup\n")).toBe(true);
-	expect(skill).toContain("`ezil setup claude --json --result-file /tmp/ezil-setup-claude-<your 12 characters>.json`");
+	expect(skill).toContain("run `mktemp -d` and keep the folder it prints");
+	expect(skill).toContain("`ezil setup claude --json --result-file <folder>/result.json`");
+	expect(skill).toContain("Read `<folder>/result.json` with your file-reading tool");
 	expect(skill).toContain("`/run/ezil/bin/ezil`");
+	expect(skill).toContain("has already exited without creating the file");
 	expect(skill).toContain('`"ok": true` and `"status": "verified"`');
 	expect(skill).toContain("setup the claude code with ezil");
 });

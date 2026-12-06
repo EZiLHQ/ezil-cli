@@ -76,9 +76,10 @@ export function interpret(code: number | null, output: string, timedOutAfterMs: 
 export interface SetupClaudeOptions {
 	env: NodeJS.ProcessEnv;
 	model?: string;
-	/** Tests: the Node to run the helper with, and a shorter limit. */
+	/** Tests: the Node to run the helper with, a shorter limit, and where the helper's private folder goes. */
 	node?: string | null;
 	timeoutMs?: number;
+	tmp?: string;
 }
 
 /** Run the pinned helper's `setup` once and return its result. The helper's private folder is removed afterwards. */
@@ -87,8 +88,14 @@ export async function setupClaude(options: SetupClaudeOptions): Promise<SetupCla
 	if (createHash("sha256").update(R3_HELPER_SOURCE).digest("hex") !== R3_HELPER_SHA256) return result("unavailable", "The built-in setup helper does not match its pin. No reply was verified.");
 	const node = options.node === undefined ? nodeExecutable(options.env) : options.node;
 	if (node === null) return result("unavailable", "Node.js is not on this computer's PATH, so the setup helper cannot run. No reply was verified.");
+	try { return await runHelper(node, options); } catch {
+		return result("unavailable", "The setup helper could not be prepared or started on this computer. No reply was verified.");
+	}
+}
+
+async function runHelper(node: string, options: SetupClaudeOptions): Promise<SetupClaudeResult> {
 	const limit = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-	const dir = mkdtempSync(join(tmpdir(), "ezil-setup-claude-"));
+	const dir = mkdtempSync(join(options.tmp ?? tmpdir(), "ezil-setup-claude-"));
 	try {
 		const helper = join(dir, "ezil-provider-setup.mjs");
 		writeFileSync(helper, R3_HELPER_SOURCE, { flag: "wx", mode: 0o600 });
@@ -111,14 +118,26 @@ export async function setupClaude(options: SetupClaudeOptions): Promise<SetupCla
 	}
 }
 
-/** Why `path` cannot take a new result file, or null: absolute, absent, in a real directory reached without links. */
-export function resultFileProblem(path: string): string | null {
+const PRIVATE_DIRECTORY = "--result-file must be in a private directory you own (for example one made by mktemp -d), reached without links.";
+
+/**
+ * Why `path` cannot take a new result file, or null. Its directory must be the caller's own: a real 0700-style directory of
+ * this user, at its canonical path, so nobody else can place or swap anything there. The file itself must not exist; only
+ * ENOENT says so.
+ */
+export function resultFileProblem(path: string, uid = process.getuid?.() ?? -1): string | null {
 	if (!isAbsolute(path)) return "--result-file must be an absolute path.";
 	const parent = dirname(path);
 	try {
-		if (!lstatSync(parent).isDirectory() || realpathSync(parent) !== parent) return "--result-file must be in an existing directory reached without links.";
-	} catch { return "--result-file must be in an existing directory reached without links."; }
-	try { lstatSync(path); return "--result-file names a file that already exists; give a new one."; } catch { return null; }
+		const stat = lstatSync(parent);
+		if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0 || realpathSync(parent) !== parent) return PRIVATE_DIRECTORY;
+	} catch { return PRIVATE_DIRECTORY; }
+	try {
+		lstatSync(path);
+		return "--result-file names a file that already exists; give a new one.";
+	} catch (error: unknown) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "--result-file cannot be checked; give a new path in your own private directory.";
+	}
 }
 
 /** Write `value` to `path` as a whole new 0600 file: staged beside it, then linked, so it never replaces or follows anything. */
@@ -158,7 +177,11 @@ export async function setupCommand(argv: readonly string[], env: NodeJS.ProcessE
 	const outcome = await run({ env, ...(values["model"] === undefined ? {} : { model: values["model"] }) });
 	let written = true;
 	if (resultFile !== undefined) {
-		try { writeResultFile(resultFile, outcome); } catch { written = false; }
+		// The model turn can take minutes: the directory is checked again, right before the write.
+		try {
+			if (resultFileProblem(resultFile) !== null) throw new Error("result directory changed");
+			writeResultFile(resultFile, outcome);
+		} catch { written = false; }
 	}
 	if (json) out(JSON.stringify(written ? outcome : { ...outcome, resultFileWritten: false } satisfies SetupClaudeResult));
 	else if (outcome.ok) {
